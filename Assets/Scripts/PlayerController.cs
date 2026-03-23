@@ -2,11 +2,8 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using TMPro;
 using UnityEngine.SceneManagement;
-using UnityEngine.UI; // Necesario para usar el componente Image
+using UnityEngine.UI;
 
-/// <summary>
-/// Controla el movimiento, salto, recolección y estados de victoria/derrota del jugador.
-/// </summary>
 public class PlayerController : MonoBehaviour
 {
     [Header("Configuración de Movimiento")]
@@ -15,167 +12,154 @@ public class PlayerController : MonoBehaviour
     public float deceleration = 25f;
 
     [Header("Salto y Gravedad")]
-    public float jumpForce = 12f;      
-    public float fallMultiplier = 4f;  // Para una caída rápida y no "flotante"
-    public float jumpBufferTime = 0.2f; 
+    public float jumpForce = 12f;
+    public float fallMultiplier = 4f;
+    public float jumpBufferTime = 0.2f;
     private float jumpBufferCounter;
 
     [Header("Detección de Suelo")]
-    public LayerMask groundLayer;      // Capa "Ground" configurada en Unity
-    public float sphereRadius = 0.45f; 
-    public Vector3 groundCheckOffset = new Vector3(0, -0.1f, 0); 
+    public LayerMask groundLayer;
+    public float sphereRadius = 0.45f;
+    public Vector3 groundCheckOffset = new Vector3(0, -0.1f, 0);
     private bool isGrounded;
 
     [Header("Interfaz de Usuario (UI)")]
-    public TextMeshProUGUI countText;  
-    public GameObject winTextObject;   // El objeto padre en el Canvas
-    public Sprite YouWinn;           // Arrastra la imagen "You Win!!" aquí
-    public Sprite GameOver;          // Arrastra la imagen "GameOver" aquí
+    public TextMeshProUGUI countText;
+    public GameObject winTextObject;
+    public Sprite YouWinn;
+    public Sprite GameOver;
+
+    [Header("Audio y Volumen")]
+    public AudioSource audioSource; 
+    public AudioClip deathSound;   
+    public AudioClip boingSound;
+    public AudioClip coinSound;    // <--- NUEVA VARIABLE PARA LA MONEDA
+    [Range(0f, 1f)] public float soundVolume = 0.5f;
 
     private Rigidbody rb;
     private int count;
-    private float movementX;
-    private float movementY;
+    private Vector2 moveInput;
 
     void Start()
     {
         rb = GetComponent<Rigidbody>();
         count = 0;
         SetCountText();
-        
-        if (winTextObject != null)
-            winTextObject.SetActive(false); // Ocultar al iniciar
-    }
-
-    // --- ENTRADA (INPUT SYSTEM) ---
-    void OnMove(InputValue movementValue)
-    {
-        Vector2 movementVector = movementValue.Get<Vector2>();
-        movementX = movementVector.x;
-        movementY = movementVector.y;
-    }
-
-    void OnJump()
-    {
-        jumpBufferCounter = jumpBufferTime; // Guarda la intención de saltar
+        if (winTextObject != null) winTextObject.SetActive(false);
     }
 
     void Update()
     {
-        if (jumpBufferCounter > 0)
-            jumpBufferCounter -= Time.deltaTime;
-    }
-
-    // --- FÍSICAS ---
-    private void FixedUpdate()
-    {
-        CheckGrounded();
-        HandleMovement();
-        HandleJump();
-        ApplyBetterFall();
-    }
-
-    private void CheckGrounded()
-    {
-        // Detecta si la esfera toca la capa Ground
         isGrounded = Physics.CheckSphere(transform.position + groundCheckOffset, sphereRadius, groundLayer);
-    }
+        
+        if (isGrounded) jumpBufferCounter = jumpBufferTime;
+        else jumpBufferCounter -= Time.deltaTime;
 
-    private void HandleMovement()
-    {
-        Vector3 movement = transform.forward * movementY + transform.right * movementX;
-        movement = movement.normalized;
-
-        Vector3 targetVelocity = movement * speed;
-        Vector3 currentVelocity = rb.linearVelocity;
-
-        Vector3 velocityChange = targetVelocity - new Vector3(currentVelocity.x, 0f, currentVelocity.z);
-        float control = movement.magnitude > 0 ? acceleration : deceleration;
-        velocityChange = Vector3.ClampMagnitude(velocityChange, control * Time.fixedDeltaTime);
-
-        rb.AddForce(new Vector3(velocityChange.x, 0, velocityChange.z), ForceMode.VelocityChange);
-    }
-
-    private void HandleJump()
-    {
-        if (jumpBufferCounter > 0 && isGrounded)
+        if (Keyboard.current.spaceKey.wasPressedThisFrame && jumpBufferCounter > 0)
         {
-            // Reset de velocidad Y para un salto limpio
-            rb.linearVelocity = new Vector3(rb.linearVelocity.x, 0, rb.linearVelocity.z);
-            rb.AddForce(Vector3.up * jumpForce, ForceMode.Impulse);
+            rb.linearVelocity = new Vector3(rb.linearVelocity.x, jumpForce, rb.linearVelocity.z);
             jumpBufferCounter = 0;
         }
     }
 
-    private void ApplyBetterFall()
+    void FixedUpdate()
     {
-        if (rb.linearVelocity.y < 0) // Si está cayendo
-        {
-            rb.AddForce(Vector3.up * Physics.gravity.y * (fallMultiplier - 1) * Time.fixedDeltaTime, ForceMode.Acceleration);
-        }
+        // Movimiento relativo al frente del jugador
+        Vector3 direction = new Vector3(moveInput.x, 0, moveInput.y);
+        Vector3 relativeDirection = transform.TransformDirection(direction);
+        
+        Vector3 targetVelocity = relativeDirection * speed;
+        targetVelocity.y = rb.linearVelocity.y; 
+
+        float accel = (moveInput.sqrMagnitude > 0) ? acceleration : deceleration;
+        rb.linearVelocity = Vector3.MoveTowards(rb.linearVelocity, targetVelocity, accel * Time.fixedDeltaTime);
     }
 
-    // --- COLISIONES ---
-    void OnTriggerEnter(Collider other) 
+    public void OnMove(InputValue value)
     {
-        // Recoger coleccionables
-        if (other.gameObject.CompareTag("PickUp")) 
+        moveInput = value.Get<Vector2>();
+    }
+
+    private void OnTriggerEnter(Collider other)
+    {
+        if (other.gameObject.CompareTag("PickUp"))
         {
             other.gameObject.SetActive(false);
             count++;
             SetCountText();
-        }
 
-        // Tocar la meta para ganar
-        if (other.gameObject.CompareTag("Goal"))
-        {
-            EndGame(true);
+            if (audioSource != null && coinSound != null)
+            {
+                // Cambiamos el pitch justo antes de sonar
+                audioSource.pitch = 2f; // <--- Aumenta este número para más velocidad
+                audioSource.PlayOneShot(coinSound, soundVolume);
+                
+                // Opcional: Resetear el pitch a 1 después de un momento 
+                // para que los otros sonidos no se alteren.
+                Invoke("ResetPitch", 0.5f); 
+            }
         }
+        // ... resto del código
+    }
+
+    void ResetPitch()
+    {
+        audioSource.pitch = 1f;
     }
 
     private void OnCollisionEnter(Collision collision)
     {
-        // Si toca enemigo o suelo mortal
+        // MUERTE
         if (collision.gameObject.CompareTag("Enemy") || collision.gameObject.CompareTag("DeathFloor"))
         {
             EndGame(false);
         }
+
+        // BOING (Solo sonido, no muere)
+        if (collision.gameObject.layer == LayerMask.NameToLayer("Obstacle"))
+        {
+            if (audioSource != null && boingSound != null)
+            {
+                audioSource.PlayOneShot(boingSound, soundVolume);
+            }
+        }
     }
 
-    // --- FINALIZACIÓN ---
     void EndGame(bool didWin)
     {
-        gameObject.SetActive(false); 
-        winTextObject.SetActive(true); 
+        StopAllSceneSounds();
 
-        // Cambiar dinámicamente el Sprite del componente Image
-        Image displayImage = winTextObject.GetComponentInChildren<Image>();
-        if (displayImage != null)
+        if (!didWin && audioSource != null && deathSound != null)
         {
-            displayImage.sprite = didWin ? YouWinn : GameOver;
-            displayImage.SetNativeSize(); 
+            audioSource.PlayOneShot(deathSound, soundVolume);
         }
 
-        // Desactivar texto sobrante si existe
-        TextMeshProUGUI tmpText = winTextObject.GetComponentInChildren<TextMeshProUGUI>();
-        if (tmpText != null) tmpText.enabled = false;
+        GetComponent<MeshRenderer>().enabled = false;
+        rb.isKinematic = true; 
+
+        if (winTextObject != null)
+        {
+            winTextObject.SetActive(true);
+            Image displayImage = winTextObject.GetComponentInChildren<Image>();
+            if (displayImage != null)
+            {
+                displayImage.sprite = didWin ? YouWinn : GameOver;
+                displayImage.SetNativeSize();
+            }
+        }
 
         Invoke("RestartScene", 3f);
     }
 
-    void SetCountText()
+    void StopAllSceneSounds()
     {
-        countText.text = "Count: " + count.ToString();
+        AudioSource[] allAudioSources = FindObjectsByType<AudioSource>(FindObjectsSortMode.None);
+        foreach (AudioSource source in allAudioSources)
+        {
+            source.Stop();
+        }
     }
 
-    void RestartScene()
-    {
-        SceneManager.LoadScene(SceneManager.GetActiveScene().name);
-    }
-
-    private void OnDrawGizmosSelected()
-    {
-        Gizmos.color = Color.red;
-        Gizmos.DrawWireSphere(transform.position + groundCheckOffset, sphereRadius);
-    }
+    void SetCountText() => countText.text = "Count: " + count.ToString();
+    void RestartScene() => SceneManager.LoadScene(SceneManager.GetActiveScene().name);
 }
